@@ -18,6 +18,7 @@ import {
   joinConference,
   leaveConference,
   replaceLocalTrack,
+  updatePeerState,
 } from "../modules/sfu";
 import HostContext from '../contexts/HostContext';
 
@@ -115,7 +116,9 @@ function Room() {
   }, [myStream, isCameraOn, isMicOn]);
 
   const handleMicToggle = () => {
-    setIsMicOn(!isMicOn);
+    const newState = !isMicOn;
+    setIsMicOn(newState);
+    updatePeerState({ isMicOn: newState }).catch(console.error);
   }
 
   const handleCameraToggle = () => {
@@ -127,6 +130,8 @@ function Room() {
     myStream?.getVideoTracks().forEach((track) => {
       track.enabled = newState;
     });
+
+    updatePeerState({ isCameraOn: newState }).catch(console.error);
   };
 
   const handleCallEnd = () => {
@@ -142,11 +147,16 @@ function Room() {
       try {
         await joinConference({
           username,
+          isHost,
+          isMicOn,
+          isCameraOn,
           localStream: myStream,
 
           // Called whenever a remote audio/video track is consumed.
-          onRemoteTrack: ({ peerId, username, track }) => {
+          onRemoteTrack: ({ peerId, username, track, isMicOn, isCameraOn, isPresenting }) => {
             if (!mounted) return;
+
+            console.log("remote track", peerId, { isMicOn, isCameraOn, isPresenting });
 
             setRemoteTracks((previous) => {
               const existing = previous.find(
@@ -170,6 +180,9 @@ function Room() {
                   peerId,
                   username: username || "Participant",
                   stream: new MediaStream([track]),
+                  isMicOn,
+                  isCameraOn,
+                  isPresenting,
                 },
               ];
             });
@@ -210,6 +223,19 @@ function Room() {
             setRemoteTracks((previous) =>
               previous.filter(
                 (participant) => participant.peerId !== peerId
+              )
+            );
+          },
+
+          // Called when a participant toggles mic/camera/presenting.
+          onPeerUpdated: ({ peerId, isMicOn, isCameraOn, isPresenting }) => {
+            if (!mounted) return;
+
+            setRemoteTracks((previous) =>
+              previous.map((participant) =>
+                participant.peerId === peerId
+                  ? { ...participant, isMicOn, isCameraOn, isPresenting }
+                  : participant
               )
             );
           },
@@ -407,6 +433,8 @@ function Room() {
               key={participant.peerId}
               username={participant.username}
               stream={participant.stream}
+              isMicOn={participant.isMicOn}
+              isCameraOn={participant.isCameraOn}
             />
           ))}
           <VideoCard
@@ -414,6 +442,8 @@ function Room() {
             username={username}
             stream={myStream}
             isLocal={true}
+            isMicOn={isMicOn}
+            isCameraOn={isCameraOn}
           />
         </div>
         {/* <div className='w-64 h-36 absolute bottom-2 right-2 rounded'>

@@ -216,6 +216,8 @@ async function consumeRemoteProducer({
       notifyRemoteTrackClosed(consumer);
     });
 
+    const info = peerInfo.get(actualPeerId);
+
     // Notify Room.jsx that a remote audio/video track is available.
     callbacks.onRemoteTrack?.({
       peerId: actualPeerId,
@@ -223,6 +225,9 @@ async function consumeRemoteProducer({
       producerId,
       consumerId: consumer.id,
       track: consumer.track,
+      isMicOn: info?.isMicOn === true,
+      isCameraOn: info?.isCameraOn === true,
+      isPresenting: info?.isPresenting === true,
     });
 
     // Server-side consumers are initially paused until resumed.
@@ -243,7 +248,7 @@ function handleNewProducer(data) {
     "Participant";
 
   if (!peerInfo.has(data.peerId)) {
-    peerInfo.set(data.peerId, { username });
+    peerInfo.set(data.peerId, toPeerInfo(data));
   }
 
   consumeRemoteProducer({
@@ -282,6 +287,18 @@ function handlePeerLeft({ peerId } = {}) {
   callbacks.onPeerLeft?.({ peerId });
 }
 
+function toPeerInfo(data = {}) {
+  return {
+    username: data.username || "Participant",
+    email: data.email || "",
+    profileImageUrl: data.profileImageUrl || "",
+    isHost: data.isHost === true,
+    isMicOn: data.isMicOn === true,
+    isCameraOn: data.isCameraOn === true,
+    isPresenting: data.isPresenting === true,
+  };
+}
+
 function registerSocketListeners() {
   socket.on("newProducer", handleNewProducer);
   socket.on("producerClosed", handleProducerClosed);
@@ -289,12 +306,18 @@ function registerSocketListeners() {
 
   socket.on("peerJoined", (data) => {
     if (data?.peerId) {
-      peerInfo.set(data.peerId, {
-        username: data.username || "Participant",
-      });
+      peerInfo.set(data.peerId, toPeerInfo(data));
     }
 
     callbacks.onPeerJoined?.(data);
+  });
+
+  socket.on("peerUpdated", (data) => {
+    if (data?.peerId) {
+      peerInfo.set(data.peerId, toPeerInfo(data));
+    }
+
+    callbacks.onPeerUpdated?.(data);
   });
 
   socket.on("consumerClosed", (data) => {
@@ -317,11 +340,15 @@ function registerSocketListeners() {
 
 export async function joinConference({
   username,
+  isHost,
+  isMicOn,
+  isCameraOn,
   localStream,
   onRemoteTrack,
   onRemoteTrackClosed,
   onPeerJoined,
   onPeerLeft,
+  onPeerUpdated,
 }) {
   if (joining) {
     throw new Error("Already joining the conference.");
@@ -339,6 +366,7 @@ export async function joinConference({
     onRemoteTrackClosed,
     onPeerJoined,
     onPeerLeft,
+    onPeerUpdated,
   };
 
   try {
@@ -360,6 +388,9 @@ export async function joinConference({
 
     const joinResponse = await emitAck("joinRoom", {
       username: username?.trim() || "Participant",
+      isHost: !!isHost,
+      isMicOn: !!isMicOn,
+      isCameraOn: !!isCameraOn,
     });
 
     const roomData = getPayload(joinResponse);
@@ -378,9 +409,7 @@ export async function joinConference({
     const existingPeers = roomData.peers || [];
 
     for (const peer of existingPeers) {
-      peerInfo.set(peer.peerId, {
-        username: peer.username || "Participant",
-      });
+      peerInfo.set(peer.peerId, toPeerInfo(peer));
     }
 
     sendTransport = await createWebRtcTransport("send");
@@ -426,6 +455,10 @@ export async function setProducerEnabled(kind, enabled) {
   } catch (error) {
     console.error(`Unable to update ${kind} producer:`, error);
   }
+}
+
+export async function updatePeerState(state) {
+  await emitAck("updatePeerState", state);
 }
 
 export async function leaveConference() {

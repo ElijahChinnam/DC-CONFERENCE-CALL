@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef, useContext } from "react";
 import { MdOutlinePushPin } from "react-icons/md";
 import { IoIosRemoveCircle } from "react-icons/io";
 import HostContext from "../contexts/HostContext";
+import { IoMdMicOff } from "react-icons/io";
 
-function VideoCard({ username, stream, isLocal = false }) {
+function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCameraOn = false }) {
   const videoRef = useRef(null);
   const [orientation, setOrientation] = useState(null);
   const { isHost, setIsHost } = useContext(HostContext);
@@ -39,7 +40,7 @@ function VideoCard({ username, stream, isLocal = false }) {
     };
   }, [stream]);
 
-  const hasVideo = stream?.getVideoTracks().some((track) => track.enabled);
+  const hasVideo = isCameraOn && stream?.getVideoTracks().length > 0;
 
   return (
     <>
@@ -63,7 +64,10 @@ function VideoCard({ username, stream, isLocal = false }) {
           </div>
         }
 
-        <p className="absolute bottom-2 left-4 text-white">{username}</p>
+        <p className="absolute bottom-2 left-4 text-white flex items-center gap-1">
+          {!isMicOn && <IoMdMicOff className="text-red-500" />}
+          {username}
+        </p>
         <div className="absolute top-[49%] left-[49%] invisible opacity-0 group-hover:visible group-hover:opacity-50 transition-opacity duration-200 h-10 bg-gray-300 rounded flex w-contain">
           <button className="p-3 rounded hover:cursor-pointer hover:bg-gray-400"><MdOutlinePushPin /></button>
           {
