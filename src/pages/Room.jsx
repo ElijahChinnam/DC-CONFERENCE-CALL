@@ -19,6 +19,7 @@ import {
   leaveConference,
   replaceLocalTrack,
   updatePeerState,
+  updateServerState,
 } from "../modules/sfu";
 import HostContext from '../contexts/HostContext';
 
@@ -46,10 +47,7 @@ function Room() {
 
   const [isHostControlsOpen, setIsHostControlsOpen] = useState(false);
 
-  const [allowJoin, setAllowJoin] = useState(false);
-  const [allowVideo, setAllowVideo] = useState(false);
-  const [allowAudio, setAllowAudio] = useState(false);
-  const [allowScreenShare, setAllowScreenShare] = useState(false);
+  const [serverState, setServerState] = useState(null);
 
   const [gridCols, setGridCols] = useState([1, 1, 2, 2, 2, 3, 3, 3, 4, 3, 4]);
   const [gridRows, setGridRows] = useState([1, 1, 1, 2, 2, 2, 2, 3, 2, 3, 3]);
@@ -117,12 +115,14 @@ function Room() {
 
   const handleMicToggle = () => {
     const newState = !isMicOn;
+    if (newState && !isHost && !serverState?.canTurnOnAudio) return;
     setIsMicOn(newState);
     updatePeerState({ isMicOn: newState }).catch(console.error);
   }
 
   const handleCameraToggle = () => {
     const newState = !isCameraOn;
+    if (newState && !isHost && !serverState?.canTurnOnCamera) return;
     setIsCameraOn(newState);
 
     // Toggle the existing camera track instead of
@@ -239,11 +239,17 @@ function Room() {
               )
             );
           },
+
+          onServerStateUpdated: (state) => {
+            if (!mounted) return;
+            setServerState({ ...state });
+          },
         });
       } catch (error) {
         console.error("Unable to join conference:", error);
         if (mounted) {
-          setConnectionError("Unable to connect to the conference.");
+          alert(error.message);
+          navigate('/lobby');
         }
       }
     }
@@ -313,6 +319,12 @@ function Room() {
       active = false;
     };
   }, [myStream]);
+
+  useEffect(() => {
+    if (!serverState || isHost) return;
+    if (!serverState.canTurnOnAudio) setIsMicOn(false);
+    if (!serverState.canTurnOnCamera) setIsCameraOn(false);
+  }, [serverState, isHost]);
 
   // Switch microphone
   const handleMicChange = async (deviceId) => {
@@ -460,8 +472,8 @@ function Room() {
       </div>
       <div className='w-full h-16 flex justify-center my-2'>
         <div className='flex justify-center gap-5 bg-gray-300 p-3 rounded'>
-          <button title="Microphone" className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' onClick={handleMicToggle}>{!isMicOn ? <IoMdMicOff /> : <IoMdMic />}</button>
-          <button title="Camera" className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' onClick={handleCameraToggle}>{!isCameraOn ? <BsCameraVideoOffFill /> : <BsCameraVideoFill />}</button>
+          <button title="Microphone" disabled={!isHost && !serverState?.canTurnOnAudio} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleMicToggle}>{!isMicOn ? <IoMdMicOff /> : <IoMdMic />}</button>
+          <button title="Camera" disabled={!isHost && !serverState?.canTurnOnCamera} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleCameraToggle}>{!isCameraOn ? <BsCameraVideoOffFill /> : <BsCameraVideoFill />}</button>
           <button title="Presentation" className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><LuScreenShare /></button>
           <button type="button" title="Settings" onClick={() => setIsSettingsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><IoMdSettings /></button>
           {
@@ -627,9 +639,9 @@ function Room() {
                   </button>
                 </div>
 
-                <div className="space-y-5">
+                {/* <div className="space-y-5">
 
-                  {/* Allow Join */}
+                  Allow Join
                   <div className="flex items-center justify-between gap-4">
                     <label className="font-medium text-gray-800">
                       Allow other users to join
@@ -650,7 +662,7 @@ function Room() {
                     </button>
                   </div>
 
-                  {/* Allow Video */}
+                  Allow Video
                   <div className="flex items-center justify-between gap-4">
                     <label className="font-medium text-gray-800">
                       Allow other users to turn on their video
@@ -671,7 +683,7 @@ function Room() {
                     </button>
                   </div>
 
-                  {/* Allow Audio */}
+                  Allow Audio
                   <div className="flex items-center justify-between gap-4">
                     <label className="font-medium text-gray-800">
                       Allow other users to turn on their audio
@@ -692,7 +704,7 @@ function Room() {
                     </button>
                   </div>
 
-                  {/* Allow Screen Share */}
+                  Allow Screen Share
                   <div className="flex items-center justify-between gap-4">
                     <label className="font-medium text-gray-800">
                       Allow other users to present their screen
@@ -713,6 +725,33 @@ function Room() {
                     </button>
                   </div>
 
+                </div> */}
+
+                                <div className="space-y-5">
+                  {[
+                    ["serverStarted", "Allow other users to join"],
+                    ["canTurnOnCamera", "Allow other users to turn on their video"],
+                    ["canTurnOnAudio", "Allow other users to turn on their audio"],
+                    ["canPresent", "Allow other users to present their screen"],
+                  ].map(([key, label]) => (
+                    <div key={key} className="flex items-center justify-between gap-4">
+                      <label className="font-medium text-gray-800">{label}</label>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!!serverState?.[key]}
+                        onClick={() =>
+                          updateServerState({ [key]: !serverState?.[key] }).catch(console.error)
+                        }
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${serverState?.[key] ? "bg-blue-900" : "bg-gray-300"}`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform duration-200 ${serverState?.[key] ? "translate-x-6" : "translate-x-1"}`}
+                        />
+                      </button>
+                    </div>
+                  ))}
                 </div>
 
                 {/* Done Button */}

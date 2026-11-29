@@ -10,6 +10,7 @@ import MyStreamContext from './contexts/MyStreamContext';
 import SocketContext from './contexts/SocketContext';
 import HostContext from './contexts/HostContext';
 import { io } from "socket.io-client";
+import WaitingRoom from './pages/WaitingRoom';
 
 function App() {
 
@@ -40,6 +41,7 @@ function App() {
                   <Routes>
                     <Route path="/" element={<Home />} />
                     <Route path="/lobby" element={<Lobby />} />
+                    <Route path="/waitingRoom" element={<WaitingRoom />} />
                     <Route path="/room" element={<Room />} />
                   </Routes>
                 </BrowserRouter>

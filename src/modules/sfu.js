@@ -1,7 +1,7 @@
 import { Device } from "mediasoup-client";
 import { io } from "socket.io-client";
 
-const SERVER_URL = import.meta.env.VITE_SIGNALING_SERVER_URL || "https://signaling-server.cluesteam.com";
+export const SERVER_URL = import.meta.env.VITE_SIGNALING_SERVER_URL || "https://signaling-server.cluesteam.com";
 
 let socket = null;
 let device = null;
@@ -320,6 +320,10 @@ function registerSocketListeners() {
     callbacks.onPeerUpdated?.(data);
   });
 
+  socket.on("serverStateUpdated", (data) => {
+    callbacks.onServerStateUpdated?.(data);
+  });
+
   socket.on("consumerClosed", (data) => {
     if (!data) return;
 
@@ -349,6 +353,7 @@ export async function joinConference({
   onPeerJoined,
   onPeerLeft,
   onPeerUpdated,
+  onServerStateUpdated,
 }) {
   if (joining) {
     throw new Error("Already joining the conference.");
@@ -367,6 +372,7 @@ export async function joinConference({
     onPeerJoined,
     onPeerLeft,
     onPeerUpdated,
+    onServerStateUpdated,
   };
 
   try {
@@ -398,6 +404,8 @@ export async function joinConference({
     if (!roomData?.routerRtpCapabilities) {
       throw new Error("Server did not return router RTP capabilities.");
     }
+
+    callbacks.onServerStateUpdated?.(roomData.serverState);
 
     device = new Device();
 
@@ -459,6 +467,10 @@ export async function setProducerEnabled(kind, enabled) {
 
 export async function updatePeerState(state) {
   await emitAck("updatePeerState", state);
+}
+
+export async function updateServerState(state) {
+  await emitAck("setServerState", state);
 }
 
 export async function leaveConference() {

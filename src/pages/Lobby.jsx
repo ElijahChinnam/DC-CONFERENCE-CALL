@@ -12,6 +12,7 @@ import { BsCameraVideoOffFill } from "react-icons/bs";
 import { IoIosArrowUp } from "react-icons/io";
 import { isMobile, isTablet, isDesktop, deviceType } from "react-device-detect";
 import bcrypt from 'bcryptjs';
+import { SERVER_URL } from '../modules/sfu';
 
 function Lobby() {
 
@@ -282,14 +283,28 @@ function Lobby() {
     setIsCameraOn(!isCameraOn);
   }
 
-  const handleJoin = () => {
+  const handleJoin = (path = '/room') => {
     if (rememberName) {
       localStorage.setItem("username", username);
     } else {
       localStorage.removeItem("username");
     }
 
-    navigate('/room');
+    navigate(path);
+  };
+
+  const handleGuestJoin = async () => {
+    setIsHost(false);
+
+    try {
+      const response = await fetch(`${SERVER_URL}/`);
+      const data = await response.json();
+
+      handleJoin(data.serverStarted ? '/room' : '/waitingRoom');
+    } catch (error) {
+      console.error("Could not check meeting status:", error);
+      handleJoin('/room');
+    }
   };
 
   const handleJoinAsHost = () => {
@@ -301,7 +316,7 @@ function Lobby() {
   const handleHostPasswordSubmit = async (event) => {
     event.preventDefault();
 
-    const authenticated = await bcrypt.compare(hostPassword, "$2b$10$6uquSZ9NAg5csfnpSqd1helD2E.pOVClDxPws7JBLA47Jcwus033a", );
+    const authenticated = await bcrypt.compare(hostPassword, "$2b$10$6uquSZ9NAg5csfnpSqd1helD2E.pOVClDxPws7JBLA47Jcwus033a",);
 
     if (!authenticated) {
       setHostPasswordError("Incorrect password. Please try again.");
@@ -507,7 +522,7 @@ function Lobby() {
             <button
               type='submit'
               className='rounded w-full bg-blue-900 text-white hover:cursor-pointer hover:bg-blue-950 py-1'
-              onClick={handleJoin}
+              onClick={handleGuestJoin}
             >
               Join
             </button>
