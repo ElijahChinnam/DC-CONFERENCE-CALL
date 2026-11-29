@@ -117,13 +117,42 @@ async function createWebRtcTransport(direction) {
     );
   }
 
-  transport.on("connectionstatechange", (state) => {
+  let restartAttempts = 0;
+
+  transport.on("connectionstatechange", async (state) => {
     console.log(`${direction} transport state:`, state);
 
-    if (state === "failed" || state === "closed") {
-      console.warn(`${direction} transport is ${state}.`);
+    if (state === "connected") {
+      restartAttempts = 0;
+      return;
+    }
+
+    if (state !== "failed" || leaving || restartAttempts >= 3) return;
+
+    restartAttempts++;
+    console.warn(`${direction} transport failed, restarting ICE (attempt ${restartAttempts}/3)`);
+
+    try {
+      // Short pause so a brief network blip can settle first.
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      if (leaving || transport.closed) return;
+
+      const response = await emitAck("restartIce", { transportId: transport.id });
+      await transport.restartIce({
+        iceParameters: getPayload(response).iceParameters,
+      });
+    } catch (error) {
+      console.error(`ICE restart failed for ${direction} transport:`, error);
     }
   });
+
+  // transport.on("connectionstatechange", (state) => {
+  //   console.log(`${direction} transport state:`, state);
+
+  //   if (state === "failed" || state === "closed") {
+  //     console.warn(`${direction} transport is ${state}.`);
+  //   }
+  // });
 
   return transport;
 }
