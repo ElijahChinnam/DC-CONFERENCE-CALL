@@ -15,6 +15,31 @@ function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCamer
     videoRef.current.srcObject = stream;
   }, [stream]);
 
+  // useEffect(() => {
+  //   const video = videoRef.current;
+  //   if (!video || !stream) return;
+
+  //   const checkOrientation = () => {
+  //     const { videoWidth, videoHeight } = video;
+
+  //     if (!videoWidth || !videoHeight) return;
+
+  //     setOrientation(
+  //       videoHeight > videoWidth ? "vertical" : "horizontal"
+  //     );
+  //   };
+
+  //   video.addEventListener("loadedmetadata", checkOrientation);
+
+  //   if (video.readyState >= 1) {
+  //     checkOrientation();
+  //   }
+
+  //   return () => {
+  //     video.removeEventListener("loadedmetadata", checkOrientation);
+  //   };
+  // }, [stream]);
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !stream) return;
@@ -24,12 +49,13 @@ function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCamer
 
       if (!videoWidth || !videoHeight) return;
 
-      setOrientation(
-        videoHeight > videoWidth ? "vertical" : "horizontal"
-      );
+      console.log(username, videoWidth, videoHeight);
+
+      setOrientation(videoHeight > videoWidth ? "vertical" : "horizontal");
     };
 
     video.addEventListener("loadedmetadata", checkOrientation);
+    video.addEventListener("resize", checkOrientation);
 
     if (video.readyState >= 1) {
       checkOrientation();
@@ -37,8 +63,9 @@ function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCamer
 
     return () => {
       video.removeEventListener("loadedmetadata", checkOrientation);
+      video.removeEventListener("resize", checkOrientation);
     };
-  }, [stream]);
+  }, [stream, isCameraOn]);
 
   const hasVideo = isCameraOn && stream?.getVideoTracks().length > 0;
 
@@ -50,7 +77,8 @@ function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCamer
           autoPlay
           playsInline
           muted={isLocal}
-          className={`absolute inset-0 w-full h-full block ${orientation === "vertical" ? "object-contain" : "object-cover"} object-contain object-center`}
+          // className={`absolute inset-0 w-full h-full block ${orientation === "vertical" ? "object-contain" : "object-cover"} object-contain object-center`}
+          className={`absolute inset-0 w-full h-full block object-center ${orientation === "vertical" ? "object-contain" : "object-cover"}`}
           style={{
             background: "#222",
             display: hasVideo ? "block" : "none",
