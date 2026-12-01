@@ -25,6 +25,11 @@ import {
 } from "../modules/sfu";
 import HostContext from '../contexts/HostContext';
 
+// Presentation layout settings (change these to tune the layout)
+const PRESENTATION_SIZE = "65%";   // share of screen taken by the presentation tile
+const MAX_TILES_LANDSCAPE = 8;     // 4 rows x 2 columns beside the presentation
+const MAX_TILES_PORTRAIT = 4;      // 2 rows x 2 columns under the presentation
+
 function Room() {
 
   const { username, setUsername } = useContext(UserContext);
@@ -59,8 +64,75 @@ function Room() {
   const [gridMobileCols, setMobileGridCols] = useState([1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
   const [gridMobileRows, setMobileGridRows] = useState([1, 1, 2, 3, 4, 3, 3, 4, 4, 4, 4]);
 
+  const [isPortrait, setIsPortrait] = useState(
+    () => window.matchMedia("(orientation: portrait)").matches
+  );
+
+  useEffect(() => {
+    const query = window.matchMedia("(orientation: portrait)");
+    const onChange = (event) => setIsPortrait(event.matches);
+
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+
   // const index = Math.min(remoteTracks.length, gridCols.length - 1);
-  const index = Math.min(remoteTracks.length + (isSharing ? 1 : 0), gridCols.length - 1);
+  // const index = Math.min(remoteTracks.length + (isSharing ? 1 : 0), gridCols.length - 1);
+
+  // The presentation (remote screen, or my own) is kept out of the normal grid.
+  const isScreenTile = (participant) => participant.peerId.endsWith("-screen");
+  const remoteScreen = remoteTracks.find(isScreenTile);
+
+  const presentation = remoteScreen
+    ? { username: remoteScreen.username, stream: remoteScreen.stream, isLocal: false }
+    : isSharing && screenStream
+      ? { username: `${username}'s screen`, stream: screenStream, isLocal: true }
+      : null;
+
+  const localTile = (
+    <VideoCard
+      key="local"
+      username={username}
+      stream={myStream}
+      isLocal={true}
+      isMicOn={isMicOn}
+      isCameraOn={isCameraOn}
+    />
+  );
+
+  const remoteTiles = remoteTracks
+    .filter((participant) => !isScreenTile(participant))
+    .map((participant) => (
+      <VideoCard
+        key={participant.peerId}
+        username={participant.username}
+        stream={participant.stream}
+        isMicOn={participant.isMicOn}
+        isCameraOn={participant.isCameraOn}
+      />
+    ));
+
+  // With a presentation my tile goes first so it's never one of the hidden ones.
+  const allTiles = presentation ? [localTile, ...remoteTiles] : [...remoteTiles, localTile];
+  const maxTiles = presentation
+    ? (isPortrait ? MAX_TILES_PORTRAIT : MAX_TILES_LANDSCAPE)
+    : allTiles.length;
+
+  const visibleTiles = allTiles.slice(0, maxTiles);
+  const hiddenTiles = allTiles.slice(maxTiles);
+
+  // Grid size
+  let cols, rows;
+  if (presentation) {
+    cols = isPortrait ? (visibleTiles.length > 1 ? 2 : 1) : (visibleTiles.length > 4 ? 2 : 1);
+    rows = Math.ceil(visibleTiles.length / cols);
+  } else {
+    const count = Math.min(visibleTiles.length, gridCols.length - 1);
+    cols = isPortrait ? gridMobileCols[count] : gridCols[count];
+    rows = isPortrait ? gridMobileRows[count] : gridRows[count];
+  }
+
+  
 
   const navigate = useNavigate();
 
@@ -450,7 +522,7 @@ function Room() {
 
   return (
     <div className='w-dvw h-dvh flex flex-col bg-gray-900'>
-      <div className='flex-1 min-h-0 min-w-0 relative p-2 md:px-30 bg-blue-950'>
+      {/* <div className='flex-1 min-h-0 min-w-0 relative p-2 md:px-30 bg-blue-950'>
         <div className="w-full h-full relative min-h-0 min-w-0 overflow-hidden grid gap-2"
           style={{
             gridTemplateColumns: `repeat(${window.innerWidth < 640
@@ -494,7 +566,7 @@ function Room() {
             />
           )}
         </div>
-        {/* <div className='w-64 h-36 absolute bottom-2 right-2 rounded'>
+        <div className='w-64 h-36 absolute bottom-2 right-2 rounded'>
           {
             isCameraOn ?
               <video ref={videoRef} autoPlay muted className='w-full h-full object-cover rounded'></video> :
@@ -504,10 +576,50 @@ function Room() {
             {isMicOn ? <></> : <IoMdMicOff className='text-red-500' />}
             <p>{username}</p>
           </div>
-        </div> */}
+        </div>
+      </div> */}
+      <div
+        className={`flex-1 min-h-0 min-w-0 p-2 bg-blue-950 flex gap-2 ${presentation
+          ? (isPortrait ? "flex-col" : "flex-row")
+          : "md:px-30"
+          }`}
+      >
+        {presentation && (
+          <div
+            className="min-h-0 min-w-0 shrink-0"
+            style={isPortrait
+              ? { height: PRESENTATION_SIZE, width: "100%" }
+              : { width: PRESENTATION_SIZE, height: "100%" }}
+          >
+            <VideoCard
+              key="presentation"
+              username={presentation.username}
+              stream={presentation.stream}
+              isLocal={presentation.isLocal}
+              isMicOn={true}
+              isCameraOn={true}
+              isScreen={true}
+            />
+          </div>
+        )}
+
+        <div
+          className={`min-h-0 min-w-0 overflow-hidden grid gap-2 ${presentation ? "flex-1" : "w-full h-full"}`}
+          style={{
+            gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+          }}
+        >
+          {visibleTiles}
+        </div>
+
+        {/* Extra tiles stay mounted but hidden, so their audio keeps playing. */}
+        <div className="hidden">{hiddenTiles}</div>
       </div>
-      <div className='w-full h-16 flex justify-center my-2'>
-        <div className='flex justify-center gap-5 bg-gray-300 p-3 rounded'>
+      {/* <div className='w-full h-16 flex justify-center my-2'>
+        <div className='flex justify-center gap-5 bg-gray-300 p-3 rounded'> */}
+      <div className='w-full h-16 shrink-0 flex justify-center my-2'>
+        <div className='flex justify-center gap-2 sm:gap-5 bg-gray-300 p-3 rounded'>
           <button title="Microphone" disabled={!isHost && !serverState?.canTurnOnAudio} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleMicToggle}>{!isMicOn ? <IoMdMicOff /> : <IoMdMic />}</button>
           <button title="Camera" disabled={!isHost && !serverState?.canTurnOnCamera} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleCameraToggle}>{!isCameraOn ? <BsCameraVideoOffFill /> : <BsCameraVideoFill />}</button>
           <button title="Presentation" disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))} className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`} onClick={handlePresentToggle}><LuScreenShare /></button>
