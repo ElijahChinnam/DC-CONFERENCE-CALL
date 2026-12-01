@@ -20,6 +20,8 @@ import {
   replaceLocalTrack,
   updatePeerState,
   updateServerState,
+  startScreenShare,
+  stopScreenShare,
 } from "../modules/sfu";
 import HostContext from '../contexts/HostContext';
 
@@ -48,6 +50,8 @@ function Room() {
   const [isHostControlsOpen, setIsHostControlsOpen] = useState(false);
 
   const [serverState, setServerState] = useState(null);
+  const [isSharing, setIsSharing] = useState(false);
+  const [screenStream, setScreenStream] = useState(null);
 
   const [gridCols, setGridCols] = useState([1, 1, 2, 2, 2, 3, 3, 3, 4, 3, 4]);
   const [gridRows, setGridRows] = useState([1, 1, 1, 2, 2, 2, 2, 3, 2, 3, 3]);
@@ -55,7 +59,8 @@ function Room() {
   const [gridMobileCols, setMobileGridCols] = useState([1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
   const [gridMobileRows, setMobileGridRows] = useState([1, 1, 2, 3, 4, 3, 3, 4, 4, 4, 4]);
 
-  const index = Math.min(remoteTracks.length, gridCols.length - 1);
+  // const index = Math.min(remoteTracks.length, gridCols.length - 1);
+  const index = Math.min(remoteTracks.length + (isSharing ? 1 : 0), gridCols.length - 1);
 
   const navigate = useNavigate();
 
@@ -132,6 +137,25 @@ function Room() {
     });
 
     updatePeerState({ isCameraOn: newState }).catch(console.error);
+  };
+
+  const handlePresentToggle = async () => {
+    try {
+      if (isSharing) {
+        await stopScreenShare();
+        setIsSharing(false);
+        setScreenStream(null);
+      } else {
+        const stream = await startScreenShare(() => {
+          setIsSharing(false);
+          setScreenStream(null);
+        });
+        setScreenStream(stream);
+        setIsSharing(true);
+      }
+    } catch (error) {
+      console.error("Screen share failed:", error);
+    }
   };
 
   const handleCallEnd = () => {
@@ -447,6 +471,7 @@ function Room() {
               stream={participant.stream}
               isMicOn={participant.isMicOn}
               isCameraOn={participant.isCameraOn}
+              isScreen={participant.peerId.endsWith("-screen")}
             />
           ))}
           <VideoCard
@@ -457,6 +482,17 @@ function Room() {
             isMicOn={isMicOn}
             isCameraOn={isCameraOn}
           />
+          {isSharing && screenStream && (
+            <VideoCard
+              key={"local-screen"}
+              username={`${username}'s screen`}
+              stream={screenStream}
+              isLocal={true}
+              isMicOn={true}
+              isCameraOn={true}
+              isScreen={true}
+            />
+          )}
         </div>
         {/* <div className='w-64 h-36 absolute bottom-2 right-2 rounded'>
           {
@@ -474,7 +510,7 @@ function Room() {
         <div className='flex justify-center gap-5 bg-gray-300 p-3 rounded'>
           <button title="Microphone" disabled={!isHost && !serverState?.canTurnOnAudio} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleMicToggle}>{!isMicOn ? <IoMdMicOff /> : <IoMdMic />}</button>
           <button title="Camera" disabled={!isHost && !serverState?.canTurnOnCamera} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleCameraToggle}>{!isCameraOn ? <BsCameraVideoOffFill /> : <BsCameraVideoFill />}</button>
-          <button title="Presentation" className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><LuScreenShare /></button>
+          <button title="Presentation" disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))} className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`} onClick={handlePresentToggle}><LuScreenShare /></button>
           <button type="button" title="Settings" onClick={() => setIsSettingsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><IoMdSettings /></button>
           {
             isHost && <button type="button" title="Host Controls" onClick={() => setIsHostControlsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><FaUserCog /></button>
@@ -727,7 +763,7 @@ function Room() {
 
                 </div> */}
 
-                                <div className="space-y-5">
+                <div className="space-y-5">
                   {[
                     ["serverStarted", "Allow other users to join"],
                     ["canTurnOnCamera", "Allow other users to turn on their video"],

@@ -4,7 +4,7 @@ import { IoIosRemoveCircle } from "react-icons/io";
 import HostContext from "../contexts/HostContext";
 import { IoMdMicOff } from "react-icons/io";
 
-function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCameraOn = false }) {
+function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCameraOn = false, isScreen = false }) {
   const videoRef = useRef(null);
   const [orientation, setOrientation] = useState(null);
   const { isHost, setIsHost } = useContext(HostContext);
@@ -78,7 +78,7 @@ function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCamer
           playsInline
           muted={isLocal}
           // className={`absolute inset-0 w-full h-full block ${orientation === "vertical" ? "object-contain" : "object-cover"} object-contain object-center`}
-          className={`absolute inset-0 w-full h-full block object-center ${orientation === "vertical" ? "object-contain" : "object-cover"}`}
+          className={`absolute inset-0 w-full h-full block object-center ${isScreen || orientation === "vertical" ? "object-contain" : "object-cover"}`}
           style={{
             background: "#222",
             display: hasVideo ? "block" : "none",
@@ -93,7 +93,7 @@ function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCamer
         }
 
         <p className="absolute bottom-2 left-4 text-white flex items-center gap-1">
-          {!isMicOn && <IoMdMicOff className="text-red-500" />}
+          {!isScreen && !isMicOn && <IoMdMicOff className="text-red-500" />}
           {username}
         </p>
         <div className="absolute top-[49%] left-[49%] invisible opacity-0 group-hover:visible group-hover:opacity-50 transition-opacity duration-200 h-10 bg-gray-300 rounded flex w-contain">

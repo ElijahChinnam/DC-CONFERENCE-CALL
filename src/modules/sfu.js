@@ -7,6 +7,7 @@ let socket = null;
 let device = null;
 let sendTransport = null;
 let recvTransport = null;
+let screenProducers = [];
 
 let localProducers = new Map();
 export async function replaceLocalTrack(kind, newTrack) {
@@ -61,7 +62,7 @@ function notifyRemoteTrackClosed(consumer) {
   if (!metadata) return;
 
   callbacks.onRemoteTrackClosed?.({
-    peerId: metadata.peerId,
+    peerId: metadata.tileId ?? metadata.peerId,
     username: metadata.username,
     producerId: metadata.producerId,
     consumerId: consumer.id,
@@ -191,6 +192,7 @@ async function consumeRemoteProducer({
   producerId,
   peerId,
   username,
+  source,
 }) {
   if (!recvTransport || !device || leaving) return;
 
@@ -230,9 +232,14 @@ async function consumeRemoteProducer({
       peerInfo.get(actualPeerId)?.username ||
       "Participant";
 
+    // A screen share becomes its own tile, separate from the person's camera tile.
+    const isScreen = source === "screen";
+    const tileId = isScreen ? `${actualPeerId}-screen` : actualPeerId;
+
     remoteConsumers.set(consumer.id, {
       consumer,
       peerId: actualPeerId,
+      tileId,
       username: actualUsername,
       producerId,
     });
@@ -249,13 +256,13 @@ async function consumeRemoteProducer({
 
     // Notify Room.jsx that a remote audio/video track is available.
     callbacks.onRemoteTrack?.({
-      peerId: actualPeerId,
-      username: actualUsername,
+      peerId: tileId,
+      username: isScreen ? `${actualUsername}'s screen` : actualUsername,
       producerId,
       consumerId: consumer.id,
       track: consumer.track,
-      isMicOn: info?.isMicOn === true,
-      isCameraOn: info?.isCameraOn === true,
+      isMicOn: isScreen ? true : info?.isMicOn === true,
+      isCameraOn: isScreen ? true : info?.isCameraOn === true,
       isPresenting: info?.isPresenting === true,
     });
 
@@ -284,6 +291,7 @@ function handleNewProducer(data) {
     producerId: data.producerId,
     peerId: data.peerId,
     username,
+    source: data.source,
   });
 }
 
@@ -462,6 +470,7 @@ export async function joinConference({
           producerId: producer.producerId,
           peerId: peer.peerId,
           username: peer.username,
+          source: producer.source,
         });
       }
     }
@@ -502,6 +511,60 @@ export async function updateServerState(state) {
   await emitAck("setServerState", state);
 }
 
+export async function startScreenShare(onStopped) {
+  if (!sendTransport) throw new Error("Not connected.");
+
+  // Ask the browser first, so the click is still a valid user gesture.
+  // The audio track only exists if the user ticks "share audio" in the picker.
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: true,
+    audio: true,
+  });
+  const videoTrack = stream.getVideoTracks()[0];
+
+  try {
+    await emitAck("startPresenting");
+
+    // One producer per track (video, and audio if available).
+    for (const track of stream.getTracks()) {
+      const producer = await sendTransport.produce({
+        track,
+        appData: { source: "screen" },
+      });
+      screenProducers.push(producer);
+    }
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    screenProducers.forEach((producer) => producer.close());
+    screenProducers = [];
+    await emitAck("stopPresenting").catch(() => { });
+    throw error;
+  }
+
+  // Runs when the user clicks the browser's own "Stop sharing" button.
+  videoTrack.onended = async () => {
+    await stopScreenShare();
+    onStopped?.();
+  };
+
+  // Room.jsx uses this for the presenter's own tile.
+  return stream;
+}
+
+export async function stopScreenShare() {
+  if (screenProducers.length === 0) return;
+
+  const producers = screenProducers;
+  screenProducers = [];
+
+  producers.forEach((producer) => {
+    producer.track?.stop();
+    producer.close();
+  });
+
+  await emitAck("stopPresenting").catch(console.error);
+}
+
 export async function leaveConference() {
   if (leaving) return;
 
@@ -521,6 +584,9 @@ export async function leaveConference() {
         consumer.close();
       } catch { }
     }
+
+    screenProducers.forEach((producer) => producer.track?.stop());
+    screenProducers = [];
 
     for (const producer of localProducers.values()) {
       try {
