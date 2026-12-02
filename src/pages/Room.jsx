@@ -122,17 +122,25 @@ function Room() {
   const hiddenTiles = allTiles.slice(maxTiles);
 
   // Grid size
+    // Grid size
   let cols, rows;
-  if (presentation) {
-    cols = isPortrait ? (visibleTiles.length > 1 ? 2 : 1) : (visibleTiles.length > 4 ? 2 : 1);
+  if (presentation && isPortrait) {
+    // Portrait + presentation: max 2 x 2 under the presentation
+    cols = visibleTiles.length > 1 ? 2 : 1;
+    rows = Math.ceil(visibleTiles.length / cols);
+  } else if (presentation) {
+    // Landscape + presentation: 1-2 tiles stack in one column,
+    // 3 or more use 2 columns, up to 4 rows x 2 columns
+    cols = visibleTiles.length <= 2 ? 1 : 2;
     rows = Math.ceil(visibleTiles.length / cols);
   } else {
+    // No presentation: your original arrays
     const count = Math.min(visibleTiles.length, gridCols.length - 1);
     cols = isPortrait ? gridMobileCols[count] : gridCols[count];
     rows = isPortrait ? gridMobileRows[count] : gridRows[count];
   }
 
-  
+
 
   const navigate = useNavigate();
 
