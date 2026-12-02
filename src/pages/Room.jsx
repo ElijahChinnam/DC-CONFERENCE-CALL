@@ -22,8 +22,10 @@ import {
   updateServerState,
   startScreenShare,
   stopScreenShare,
+  changeScreenShare,
 } from "../modules/sfu";
 import HostContext from '../contexts/HostContext';
+import { BsFullscreen, BsFullscreenExit } from "react-icons/bs";
 
 // Presentation layout settings (change these to tune the layout)
 const PRESENTATION_SIZE = "65%";   // share of screen taken by the presentation tile
@@ -56,6 +58,8 @@ function Room() {
 
   const [serverState, setServerState] = useState(null);
   const [isSharing, setIsSharing] = useState(false);
+  const [isShareMenuOpen, setIsShareMenuOpen] = useState(false);
+  const shareMenuRef = useRef(null);
   const [screenStream, setScreenStream] = useState(null);
 
   const [gridCols, setGridCols] = useState([1, 1, 2, 2, 2, 3, 3, 3, 4, 3, 4]);
@@ -63,6 +67,41 @@ function Room() {
 
   const [gridMobileCols, setMobileGridCols] = useState([1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
   const [gridMobileRows, setMobileGridRows] = useState([1, 1, 2, 3, 4, 3, 3, 4, 4, 4, 4]);
+
+  const presentationRef = useRef(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [viewerFull, setViewerFull] = useState(false);
+
+  useEffect(() => {
+    const onMouseDown = (event) => {
+      if (shareMenuRef.current && !shareMenuRef.current.contains(event.target)) {
+        setIsShareMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, []);
+
+  useEffect(() => {
+    const onChange = () => {
+      const active = document.fullscreenElement === presentationRef.current;
+      setIsFullscreen(active);
+      if (!active) setViewerFull(false);
+    };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  const handleFullscreenToggle = () => {
+    const tileIsFullscreen = document.fullscreenElement === presentationRef.current;
+
+    if (viewerFull || tileIsFullscreen) {
+      setViewerFull(false);
+      if (tileIsFullscreen) document.exitFullscreen();
+    } else {
+      presentationRef.current?.requestFullscreen().catch(console.error);
+    }
+  };
 
   const [isPortrait, setIsPortrait] = useState(
     () => window.matchMedia("(orientation: portrait)").matches
@@ -88,6 +127,18 @@ function Room() {
     : isSharing && screenStream
       ? { username: `${username}'s screen`, stream: screenStream, isLocal: true }
       : null;
+
+  // When someone else starts presenting, open the presentation full screen for me.
+  const hasRemoteScreen = !!remoteScreen;
+
+  useEffect(() => {
+    if (hasRemoteScreen) {
+      setViewerFull(true); // always works (CSS)
+      presentationRef.current?.requestFullscreen().catch(() => { }); // real fullscreen if the browser allows
+    } else {
+      setViewerFull(false);
+    }
+  }, [hasRemoteScreen]);
 
   const localTile = (
     <VideoCard
@@ -122,7 +173,7 @@ function Room() {
   const hiddenTiles = allTiles.slice(maxTiles);
 
   // Grid size
-    // Grid size
+  // Grid size
   let cols, rows;
   if (presentation && isPortrait) {
     // Portrait + presentation: max 2 x 2 under the presentation
@@ -238,9 +289,33 @@ function Room() {
     }
   };
 
-  const handleCallEnd = () => {
-    navigate('/');
-  }
+  const handleShareSomethingElse = async () => {
+    setIsShareMenuOpen(false);
+    try {
+      const stream = await changeScreenShare(() => {
+        setIsSharing(false);
+        setScreenStream(null);
+      });
+      setScreenStream(stream); // my own presentation tile shows the new screen
+    } catch (error) {
+      console.error("Changing screen failed:", error);
+    }
+  };
+
+  const handleEndPresentation = async () => {
+    setIsShareMenuOpen(false);
+    await stopScreenShare();
+    setIsSharing(false);
+    setScreenStream(null);
+  };
+
+  const handleCallEnd = async () => {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => { });
+    }
+    // A full page load of "/" refreshes the whole app and releases the camera and mic.
+    window.location.href = "/";
+  };
 
   useEffect(() => {
     if (!myStream) return;
@@ -589,13 +664,14 @@ function Room() {
       <div
         className={`flex-1 min-h-0 min-w-0 p-2 bg-blue-950 flex gap-2 ${presentation
           ? (isPortrait ? "flex-col" : "flex-row")
-          : "md:px-30"
+          : ""
           }`}
       >
         {presentation && (
           <div
-            className="min-h-0 min-w-0 shrink-0"
-            style={isPortrait
+            ref={presentationRef}
+            className={`bg-black min-h-0 min-w-0 shrink-0 ${viewerFull ? "fixed inset-0 z-40" : "relative"}`}
+            style={viewerFull ? {} : isPortrait
               ? { height: PRESENTATION_SIZE, width: "100%" }
               : { width: PRESENTATION_SIZE, height: "100%" }}
           >
@@ -608,6 +684,15 @@ function Room() {
               isCameraOn={true}
               isScreen={true}
             />
+
+            <button
+              type="button"
+              title={isFullscreen ? "Exit full screen" : "Full screen"}
+              onClick={handleFullscreenToggle}
+              className="absolute bottom-2 right-2 z-10 p-2 text-sm bg-black/50 text-white rounded hover:cursor-pointer hover:bg-black/80"
+            >
+              {isFullscreen || viewerFull ? <BsFullscreenExit /> : <BsFullscreen />}
+            </button>
           </div>
         )}
 
@@ -630,7 +715,36 @@ function Room() {
         <div className='flex justify-center gap-2 sm:gap-5 bg-gray-300 p-3 rounded'>
           <button title="Microphone" disabled={!isHost && !serverState?.canTurnOnAudio} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleMicToggle}>{!isMicOn ? <IoMdMicOff /> : <IoMdMic />}</button>
           <button title="Camera" disabled={!isHost && !serverState?.canTurnOnCamera} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleCameraToggle}>{!isCameraOn ? <BsCameraVideoOffFill /> : <BsCameraVideoFill />}</button>
-          <button title="Presentation" disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))} className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`} onClick={handlePresentToggle}><LuScreenShare /></button>
+          {/* <button title="Presentation" disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))} className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`} onClick={handlePresentToggle}><LuScreenShare /></button> */}
+          <div ref={shareMenuRef} className="relative">
+            <button
+              title="Presentation"
+              disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))}
+              className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`}
+              onClick={isSharing ? () => setIsShareMenuOpen((open) => !open) : handlePresentToggle}
+            >
+              <LuScreenShare />
+            </button>
+
+            {isSharing && isShareMenuOpen && (
+              <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={handleShareSomethingElse}
+                  className="w-full px-4 py-2 text-left text-sm text-gray-800 hover:bg-gray-100 hover:cursor-pointer"
+                >
+                  Share Something Else
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEndPresentation}
+                  className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-gray-100 hover:cursor-pointer"
+                >
+                  End Presentation
+                </button>
+              </div>
+            )}
+          </div>
           <button type="button" title="Settings" onClick={() => setIsSettingsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><IoMdSettings /></button>
           {
             isHost && <button type="button" title="Host Controls" onClick={() => setIsHostControlsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><FaUserCog /></button>

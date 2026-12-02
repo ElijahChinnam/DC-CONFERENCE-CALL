@@ -293,7 +293,12 @@ function Lobby() {
     navigate(path);
   };
 
+  const goFullscreen = () => {
+    if (isMobile) document.documentElement.requestFullscreen?.().catch(() => { });
+  };
+
   const handleGuestJoin = async () => {
+    goFullscreen();
     setIsHost(false);
 
     try {
@@ -323,6 +328,7 @@ function Lobby() {
       return;
     }
 
+    goFullscreen();
     setIsHost(true);
     setIsHostPasswordOpen(false);
     setHostPasswordError("");

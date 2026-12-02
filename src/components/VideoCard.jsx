@@ -60,7 +60,7 @@ function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCamer
 
   const [colour] = useState(() => {
     // return colours[Math.floor(Math.random() * colours.length)];
-    return colours[stringToBucket(username, 14)];
+    return colours[stringToBucket(username, 3)];
   });
 
   useEffect(() => {

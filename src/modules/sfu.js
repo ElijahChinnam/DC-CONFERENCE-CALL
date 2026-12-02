@@ -565,6 +565,57 @@ export async function stopScreenShare() {
   await emitAck("stopPresenting").catch(console.error);
 }
 
+export async function changeScreenShare(onStopped) {
+  if (screenProducers.length === 0) throw new Error("Not presenting.");
+
+  // If the user cancels the picker this throws, and the current share continues untouched.
+  const stream = await navigator.mediaDevices.getDisplayMedia({
+    video: true,
+    audio: true,
+  });
+  const newVideo = stream.getVideoTracks()[0];
+  const newAudio = stream.getAudioTracks()[0];
+
+  const oldVideo = screenProducers.find((p) => p.kind === "video");
+  const oldAudio = screenProducers.find((p) => p.kind === "audio");
+
+  try {
+    // Video: swap the track on the same producer (no stop, no new tile).
+    const oldVideoTrack = oldVideo.track;
+    await oldVideo.replaceTrack({ track: newVideo });
+    oldVideoTrack.onended = null;
+    oldVideoTrack.stop();
+
+    // Audio: depends on whether the old and new shares have audio.
+    if (oldAudio && newAudio) {
+      const oldAudioTrack = oldAudio.track;
+      await oldAudio.replaceTrack({ track: newAudio });
+      oldAudioTrack.stop();
+    } else if (oldAudio) {
+      oldAudio.track?.stop();
+      oldAudio.close();
+      screenProducers = screenProducers.filter((p) => p !== oldAudio);
+    } else if (newAudio) {
+      const producer = await sendTransport.produce({
+        track: newAudio,
+        appData: { source: "screen" },
+      });
+      screenProducers.push(producer);
+    }
+  } catch (error) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw error;
+  }
+
+  // The browser's "Stop sharing" bar now applies to the new screen.
+  newVideo.onended = async () => {
+    await stopScreenShare();
+    onStopped?.();
+  };
+
+  return stream;
+}
+
 export async function leaveConference() {
   if (leaving) return;
 
