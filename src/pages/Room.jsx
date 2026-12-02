@@ -71,6 +71,9 @@ function Room() {
   const presentationRef = useRef(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [viewerFull, setViewerFull] = useState(false);
+  const [isAppFullscreen, setIsAppFullscreen] = useState(
+    () => document.fullscreenElement === document.documentElement
+  );
 
   useEffect(() => {
     const onMouseDown = (event) => {
@@ -84,8 +87,10 @@ function Room() {
 
   useEffect(() => {
     const onChange = () => {
-      const active = document.fullscreenElement === presentationRef.current;
+      const el = document.fullscreenElement;
+      const active = !!el && el === presentationRef.current; // changed
       setIsFullscreen(active);
+      setIsAppFullscreen(el === document.documentElement);
       if (!active) setViewerFull(false);
     };
     document.addEventListener("fullscreenchange", onChange);
@@ -1037,6 +1042,20 @@ function Room() {
           )}
         </div>
       </div>
+      {!viewerFull && !isFullscreen && (
+        <button
+          type="button"
+          title={isAppFullscreen ? "Exit full screen" : "Full screen"}
+          onClick={() =>
+            isAppFullscreen
+              ? document.exitFullscreen().catch(console.error)
+              : document.documentElement.requestFullscreen().catch(console.error)
+          }
+          className="fixed bottom-2 right-2 z-30 p-2 text-sm bg-black/50 text-white rounded hover:cursor-pointer hover:bg-black/80"
+        >
+          {isAppFullscreen ? <BsFullscreenExit /> : <BsFullscreen />}
+        </button>
+      )}
     </div>
   )
 }
