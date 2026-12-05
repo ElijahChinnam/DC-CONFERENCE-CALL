@@ -3,11 +3,26 @@ import { io } from "socket.io-client";
 
 export const SERVER_URL = import.meta.env.VITE_SIGNALING_SERVER_URL || "https://signaling-server.cluesteam.com";
 
+// Same value for this tab across reconnects (sessionStorage is per tab).
+const CLIENT_ID = (() => {
+  let id = sessionStorage.getItem("clientId");
+  if (!id) {
+    id = crypto.randomUUID();
+    sessionStorage.setItem("clientId", id);
+  }
+  return id;
+})();
+
 let socket = null;
 let device = null;
 let sendTransport = null;
 let recvTransport = null;
 let screenProducers = [];
+
+let syncTimer = null;
+let syncing = false;
+let unhealthyChecks = 0;
+const consuming = new Set();
 
 let localProducers = new Map();
 export async function replaceLocalTrack(kind, newTrack) {
@@ -72,6 +87,18 @@ function notifyRemoteTrackClosed(consumer) {
   remoteConsumers.delete(consumer.id);
 }
 
+async function restartIce(transport) {
+  if (leaving || transport.closed) return;
+  try {
+    const response = await emitAck("restartIce", { transportId: transport.id });
+    await transport.restartIce({
+      iceParameters: getPayload(response).iceParameters,
+    });
+  } catch (error) {
+    console.warn("ICE restart failed:", error.message);
+  }
+}
+
 async function createWebRtcTransport(direction) {
   const response = await emitAck("createWebRtcTransport", { direction });
   const params = getPayload(response);
@@ -118,34 +145,64 @@ async function createWebRtcTransport(direction) {
     );
   }
 
-  let restartAttempts = 0;
+  let restartTimer = null;
 
-  transport.on("connectionstatechange", async (state) => {
+  transport.on("connectionstatechange", (state) => {
     console.log(`${direction} transport state:`, state);
+    clearTimeout(restartTimer);
 
     if (state === "connected") {
-      restartAttempts = 0;
+      if (direction === "recv") syncProducers();
       return;
     }
 
-    if (state !== "failed" || leaving || restartAttempts >= 3) return;
+    if (leaving || (state !== "failed" && state !== "disconnected")) return;
 
-    restartAttempts++;
-    console.warn(`${direction} transport failed, restarting ICE (attempt ${restartAttempts}/3)`);
-
-    try {
-      // Short pause so a brief network blip can settle first.
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      if (leaving || transport.closed) return;
-
-      const response = await emitAck("restartIce", { transportId: transport.id });
-      await transport.restartIce({
-        iceParameters: getPayload(response).iceParameters,
-      });
-    } catch (error) {
-      console.error(`ICE restart failed for ${direction} transport:`, error);
-    }
+    restartTimer = setTimeout(
+      () => restartIce(transport),
+      state === "failed" ? 1000 : 4000
+    );
   });
+
+  // A transport stuck in "connecting" never reports failed, so give it a deadline.
+  const connectTimer = setTimeout(() => {
+    if (!leaving && !transport.closed && transport.connectionState !== "connected") {
+      connectionLost(`${direction} transport never connected`);
+    }
+  }, 30000);
+
+  transport.on("connectionstatechange", (state) => {
+    if (state === "connected") clearTimeout(connectTimer);
+  });
+
+  // let restartAttempts = 0;
+
+  // transport.on("connectionstatechange", async (state) => {
+  //   console.log(`${direction} transport state:`, state);
+
+  //   if (state === "connected") {
+  //     restartAttempts = 0;
+  //     return;
+  //   }
+
+  //   if (state !== "failed" || leaving || restartAttempts >= 3) return;
+
+  //   restartAttempts++;
+  //   console.warn(`${direction} transport failed, restarting ICE (attempt ${restartAttempts}/3)`);
+
+  //   try {
+  //     // Short pause so a brief network blip can settle first.
+  //     await new Promise((resolve) => setTimeout(resolve, 2000));
+  //     if (leaving || transport.closed) return;
+
+  //     const response = await emitAck("restartIce", { transportId: transport.id });
+  //     await transport.restartIce({
+  //       iceParameters: getPayload(response).iceParameters,
+  //     });
+  //   } catch (error) {
+  //     console.error(`ICE restart failed for ${direction} transport:`, error);
+  //   }
+  // });
 
   // transport.on("connectionstatechange", (state) => {
   //   console.log(`${direction} transport state:`, state);
@@ -173,6 +230,8 @@ async function publishLocalTracks(localStream) {
 
     const producer = await sendTransport.produce({
       track,
+      stopTracks: false,
+      ...(track.kind === "video" && { encodings: [{ maxBitrate: 500000 }] }),
       appData: { source: track.kind },
     });
 
@@ -204,6 +263,9 @@ async function consumeRemoteProducer({
   ) {
     return;
   }
+
+  if (consuming.has(producerId)) return;
+  consuming.add(producerId);
 
   try {
     const response = await emitAck("consume", {
@@ -272,6 +334,8 @@ async function consumeRemoteProducer({
     });
   } catch (error) {
     console.error("Failed to consume remote producer:", producerId, error);
+  } finally {
+    consuming.delete(producerId);
   }
 }
 
@@ -336,6 +400,72 @@ function toPeerInfo(data = {}) {
   };
 }
 
+function connectionLost(reason) {
+  if (leaving) return;
+  console.warn("Connection lost:", reason);
+
+  // Disconnect first so the cleanup in Room.jsx doesn't wait on a dead socket.
+  socket?.disconnect();
+  callbacks.onConnectionLost?.(reason);
+}
+
+// Compare my consumers with what the server says exists, and fix the difference.
+async function syncProducers() {
+  if (syncing || !recvTransport || !device || leaving) return;
+  syncing = true;
+
+  // Only consumers that existed before the request can be judged "gone".
+  const before = [...remoteConsumers.values()];
+
+  try {
+    const response = await emitAck("getProducers");
+    const list = response.producers || [];
+    const liveIds = new Set(list.map((item) => item.producerId));
+
+    await Promise.all(
+      list.map((item) => {
+        peerInfo.set(item.peerId, toPeerInfo(item));
+        return consumeRemoteProducer({
+          producerId: item.producerId,
+          peerId: item.peerId,
+          username: item.username,
+          source: item.source,
+        });
+      })
+    );
+
+    for (const metadata of before) {
+      if (!liveIds.has(metadata.producerId)) {
+        metadata.consumer.close();
+        notifyRemoteTrackClosed(metadata.consumer);
+      }
+    }
+  } catch (error) {
+    console.warn("Producer sync failed:", error.message);
+  } finally {
+    syncing = false;
+  }
+}
+
+// Runs every 10 seconds: re-sync, and rejoin if a transport stays broken.
+function healthCheck() {
+  if (leaving) return;
+
+  const bad = [sendTransport, recvTransport].filter(
+    (t) => t && (t.connectionState === "failed" || t.connectionState === "disconnected")
+  );
+  unhealthyChecks = bad.length ? unhealthyChecks + 1 : 0;
+
+  // Last resort only: broken for a full minute despite ICE restarts.
+  if (unhealthyChecks >= 6) {
+    connectionLost("transport stayed unhealthy");
+    return;
+  }
+
+  bad.forEach(restartIce); // keep trying to repair it in place
+  syncProducers();
+}
+
 function registerSocketListeners() {
   socket.on("newProducer", handleNewProducer);
   socket.on("producerClosed", handleProducerClosed);
@@ -377,6 +507,10 @@ function registerSocketListeners() {
   socket.on("connect_error", (error) => {
     console.error("Signaling connection error:", error.message);
   });
+
+  socket.on("disconnect", (reason) => {
+    if (reason !== "io client disconnect") connectionLost(reason);
+  });
 }
 
 export async function joinConference({
@@ -391,6 +525,7 @@ export async function joinConference({
   onPeerLeft,
   onPeerUpdated,
   onServerStateUpdated,
+  onConnectionLost,
 }) {
   if (joining) {
     throw new Error("Already joining the conference.");
@@ -410,12 +545,14 @@ export async function joinConference({
     onPeerLeft,
     onPeerUpdated,
     onServerStateUpdated,
+    onConnectionLost,
   };
 
   try {
     socket = io(SERVER_URL, {
       autoConnect: false,
       reconnection: false,
+      transports: ["websocket"],
       timeout: 10000,
     });
 
@@ -431,6 +568,7 @@ export async function joinConference({
 
     const joinResponse = await emitAck("joinRoom", {
       username: username?.trim() || "Participant",
+      clientId: CLIENT_ID,
       isHost: !!isHost,
       isMicOn: !!isMicOn,
       isCameraOn: !!isCameraOn,
@@ -464,16 +602,24 @@ export async function joinConference({
     await publishLocalTracks(localStream);
 
     // Consume producers that existed before we joined.
-    for (const peer of existingPeers) {
-      for (const producer of peer.producers || []) {
-        await consumeRemoteProducer({
-          producerId: producer.producerId,
-          peerId: peer.peerId,
-          username: peer.username,
-          source: producer.source,
-        });
-      }
-    }
+    await Promise.all(
+      existingPeers.flatMap((peer) =>
+        (peer.producers || []).map((producer) =>
+          consumeRemoteProducer({
+            producerId: producer.producerId,
+            peerId: peer.peerId,
+            username: peer.username,
+            source: producer.source,
+          })
+        )
+      )
+    );
+
+    // Catch anything that appeared while I was still setting up.
+    unhealthyChecks = 0;
+    await syncProducers();
+    clearInterval(syncTimer);
+    syncTimer = setInterval(healthCheck, 10000);
 
     console.log("Joined DC Conference Call.");
   } catch (error) {
@@ -620,6 +766,10 @@ export async function leaveConference() {
   if (leaving) return;
 
   leaving = true;
+
+  clearInterval(syncTimer);
+  syncTimer = null;
+  consuming.clear();
 
   try {
     if (socket?.connected) {

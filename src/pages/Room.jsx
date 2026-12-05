@@ -75,6 +75,25 @@ function Room() {
     () => document.fullscreenElement === document.documentElement
   );
 
+  const [reconnectKey, setReconnectKey] = useState(0);
+  const [isReconnecting, setIsReconnecting] = useState(false);
+  const retryCountRef = useRef(0);
+  const retryTimerRef = useRef(null);
+
+  // Retry with a growing delay: 1s, 2s, 4s, 8s, then every 10s.
+  const scheduleReconnect = () => {
+    if (retryTimerRef.current) return;
+
+    setIsReconnecting(true);
+    retryTimerRef.current = setTimeout(() => {
+      retryTimerRef.current = null;
+      setReconnectKey((key) => key + 1);
+    }, Math.max(3000, Math.min(1000 * 2 ** retryCountRef.current, 10000)) + Math.random() * 3000);
+    retryCountRef.current++;
+  };
+
+  useEffect(() => () => clearTimeout(retryTimerRef.current), []);
+
   useEffect(() => {
     const onMouseDown = (event) => {
       if (shareMenuRef.current && !shareMenuRef.current.contains(event.target)) {
@@ -328,6 +347,14 @@ function Room() {
     let mounted = true;
 
     async function startCall() {
+      if (myStream.getTracks().some((t) => t.readyState === "ended")) {
+        const fresh = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        fresh.getVideoTracks().forEach((t) => (t.enabled = isCameraOn));
+        fresh.getAudioTracks().forEach((t) => (t.enabled = isMicOn));
+        setMyStream(fresh); // re-runs this effect with the fresh stream
+        return;
+      }
+      setRemoteTracks([]);
       try {
         await joinConference({
           username,
@@ -428,13 +455,37 @@ function Room() {
             if (!mounted) return;
             setServerState({ ...state });
           },
+
+          onConnectionLost: () => {
+            if (!mounted) return;
+            // My screen share can't survive a rejoin.
+            setIsSharing(false);
+            setScreenStream(null);
+            scheduleReconnect();
+          },
         });
+
+        if (mounted) {
+          retryCountRef.current = 0;
+          setIsReconnecting(false);
+        }
+
       } catch (error) {
         console.error("Unable to join conference:", error);
-        if (mounted) {
-          alert(error.message);
-          navigate('/lobby');
+        if (!mounted) return;
+
+        if (error.message.includes("not started")) {
+          navigate('/waitingRoom');
+          return;
         }
+
+        if (retryCountRef.current >= 15) {
+          alert("Could not reconnect. Please join again.");
+          navigate('/lobby');
+          return;
+        }
+
+        scheduleReconnect();
       }
     }
 
@@ -444,7 +495,7 @@ function Room() {
       mounted = false;
       leaveConference();
     };
-  }, [username, myStream]);
+  }, [username, myStream, reconnectKey]);
 
   // Load available camera, microphone, and speaker devices
   const refreshDevices = async () => {
@@ -610,6 +661,11 @@ function Room() {
 
   return (
     <div className='w-dvw h-dvh flex flex-col bg-gray-900'>
+      {isReconnecting && (
+        <div className="fixed top-2 left-1/2 -translate-x-1/2 z-50 bg-yellow-400 text-black px-4 py-2 rounded shadow">
+          Connection lost. Reconnecting...
+        </div>
+      )}
       {/* <div className='flex-1 min-h-0 min-w-0 relative p-2 md:px-30 bg-blue-950'>
         <div className="w-full h-full relative min-h-0 min-w-0 overflow-hidden grid gap-2"
           style={{
