@@ -99,6 +99,10 @@ async function restartIce(transport) {
   }
 }
 
+export async function sendMessage(text) {
+  await emitAck("sendMessage", { text });
+}
+
 async function createWebRtcTransport(direction) {
   const response = await emitAck("createWebRtcTransport", { direction });
   const params = getPayload(response);
@@ -511,6 +515,10 @@ function registerSocketListeners() {
   socket.on("disconnect", (reason) => {
     if (reason !== "io client disconnect") connectionLost(reason);
   });
+
+  socket.on("newMessage", (data) => {
+    callbacks.onMessage?.(data);
+  });
 }
 
 export async function joinConference({
@@ -526,6 +534,7 @@ export async function joinConference({
   onPeerUpdated,
   onServerStateUpdated,
   onConnectionLost,
+  onMessage,
 }) {
   if (joining) {
     throw new Error("Already joining the conference.");
@@ -546,6 +555,7 @@ export async function joinConference({
     onPeerUpdated,
     onServerStateUpdated,
     onConnectionLost,
+    onMessage,
   };
 
   try {
@@ -581,6 +591,8 @@ export async function joinConference({
     }
 
     callbacks.onServerStateUpdated?.(roomData.serverState);
+
+    (roomData.messages || []).forEach((m) => callbacks.onMessage?.(m));
 
     device = new Device();
 

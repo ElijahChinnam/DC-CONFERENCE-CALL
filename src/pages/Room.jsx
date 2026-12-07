@@ -23,9 +23,13 @@ import {
   startScreenShare,
   stopScreenShare,
   changeScreenShare,
+  sendMessage,
 } from "../modules/sfu";
 import HostContext from '../contexts/HostContext';
 import { BsFullscreen, BsFullscreenExit } from "react-icons/bs";
+import { FaUsers } from "react-icons/fa";
+import { LuMessageSquareText } from "react-icons/lu";
+import { IoMdSend } from "react-icons/io";
 
 // Presentation layout settings (change these to tune the layout)
 const PRESENTATION_SIZE = "65%";   // share of screen taken by the presentation tile
@@ -62,6 +66,8 @@ function Room() {
   const shareMenuRef = useRef(null);
   const [screenStream, setScreenStream] = useState(null);
 
+  const [isParticipantsOpen, setIsParticipantsOpen] = useState(false);
+
   const [gridCols, setGridCols] = useState([1, 1, 2, 2, 2, 3, 3, 3, 4, 3, 4]);
   const [gridRows, setGridRows] = useState([1, 1, 1, 2, 2, 2, 2, 3, 2, 3, 3]);
 
@@ -90,6 +96,23 @@ function Room() {
       setReconnectKey((key) => key + 1);
     }, Math.max(3000, Math.min(1000 * 2 ** retryCountRef.current, 10000)) + Math.random() * 3000);
     retryCountRef.current++;
+  };
+
+  const [isMessagesOpen, setIsMessagesOpen] = useState(false);
+  const [messages, setMessages] = useState([]);
+  const [messageText, setMessageText] = useState("");
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    if (isMessagesOpen) messagesEndRef.current?.scrollIntoView();
+  }, [messages, isMessagesOpen]);
+
+  const handleSendMessage = (event) => {
+    event.preventDefault();
+    const text = messageText.trim();
+    if (!text) return;
+    sendMessage(text).catch(console.error);
+    setMessageText("");
   };
 
   useEffect(() => () => clearTimeout(retryTimerRef.current), []);
@@ -187,35 +210,51 @@ function Room() {
       />
     ));
 
+  const participants = [
+    { id: "local", name: `${username} (You)`, initial: username[0] },
+    ...remoteTracks
+      .filter((p) => !isScreenTile(p))
+      .map((p) => ({ id: p.peerId, name: p.username, initial: p.username[0] })),
+  ];
+
   // With a presentation my tile goes first so it's never one of the hidden ones.
   const allTiles = presentation ? [localTile, ...remoteTiles] : [...remoteTiles, localTile];
+
   const maxTiles = presentation
     ? (isPortrait ? MAX_TILES_PORTRAIT : MAX_TILES_LANDSCAPE)
     : allTiles.length;
 
-  const visibleTiles = allTiles.slice(0, maxTiles);
-  const hiddenTiles = allTiles.slice(maxTiles);
+  // Over the limit: show (max - 1) tiles and use the last slot for "+N".
+  const overflow = presentation && allTiles.length > maxTiles;
+  const shownCount = overflow ? maxTiles - 1 : maxTiles;
 
-  // Grid size
-  // Grid size
+  const visibleTiles = allTiles.slice(0, shownCount);
+  const hiddenTiles = allTiles.slice(shownCount);
+
+  const moreTile = overflow ? (
+    <div
+      key="more"
+      onClick={() => setIsParticipantsOpen(true)}
+      className="w-full h-full min-w-0 min-h-0 aspect-video rounded bg-gray-500 text-white flex items-center justify-center text-xl sm:text-3xl font-bold hover:cursor-pointer hover:bg-gray-600"
+    >
+      +{hiddenTiles.length} Others
+    </div>
+  ) : null;
+
+  // Grid size (the +N tile takes one slot)
+  const gridCount = visibleTiles.length + (overflow ? 1 : 0);
   let cols, rows;
   if (presentation && isPortrait) {
-    // Portrait + presentation: max 2 x 2 under the presentation
-    cols = visibleTiles.length > 1 ? 2 : 1;
-    rows = Math.ceil(visibleTiles.length / cols);
+    cols = gridCount > 1 ? 2 : 1;
+    rows = Math.ceil(gridCount / cols);
   } else if (presentation) {
-    // Landscape + presentation: 1-2 tiles stack in one column,
-    // 3 or more use 2 columns, up to 4 rows x 2 columns
-    cols = visibleTiles.length <= 2 ? 1 : 2;
-    rows = Math.ceil(visibleTiles.length / cols);
+    cols = gridCount <= 2 ? 1 : 2;
+    rows = Math.ceil(gridCount / cols);
   } else {
-    // No presentation: your original arrays
-    const count = Math.min(visibleTiles.length, gridCols.length - 1);
+    const count = Math.min(gridCount, gridCols.length - 1);
     cols = isPortrait ? gridMobileCols[count] : gridCols[count];
     rows = isPortrait ? gridMobileRows[count] : gridRows[count];
   }
-
-
 
   const navigate = useNavigate();
 
@@ -462,6 +501,13 @@ function Room() {
             setIsSharing(false);
             setScreenStream(null);
             scheduleReconnect();
+          },
+
+          onMessage: (message) => {
+            if (!mounted) return;
+            setMessages((previous) =>
+              previous.some((m) => m.id === message.id) ? previous : [...previous, message]
+            );
           },
         });
 
@@ -765,6 +811,7 @@ function Room() {
           }}
         >
           {visibleTiles}
+          {moreTile}
         </div>
 
         {/* Extra tiles stay mounted but hidden, so their audio keeps playing. */}
@@ -806,6 +853,8 @@ function Room() {
               </div>
             )}
           </div>
+          <button type="button" title="Messages" onClick={() => setIsMessagesOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950'><LuMessageSquareText /></button>
+          <button type="button" title="Participants" onClick={() => setIsParticipantsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950'><FaUsers /></button>
           <button type="button" title="Settings" onClick={() => setIsSettingsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><IoMdSettings /></button>
           {
             isHost && <button type="button" title="Host Controls" onClick={() => setIsHostControlsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><FaUserCog /></button>
@@ -932,6 +981,82 @@ function Room() {
                 >
                   Done
                 </button>
+              </div>
+            </div>
+          )}
+
+          {isMessagesOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+              onMouseDown={(e) => { if (e.target === e.currentTarget) setIsMessagesOpen(false); }}
+            >
+              <div role="dialog" aria-modal="true" className="w-full max-w-md h-[80dvh] flex flex-col rounded-xl bg-white p-4 sm:p-6 shadow-xl">
+                <div className="mb-4 flex items-center justify-between">
+                  <h2 className="text-xl font-semibold text-gray-900">Messages</h2>
+                  <button type="button" onClick={() => setIsMessagesOpen(false)} aria-label="Close messages"
+                    className="rounded px-3 py-1 text-2xl text-gray-600 hover:bg-gray-100">&times;</button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-1">
+                  {messages.length === 0 && (
+                    <p className="text-sm text-gray-500 text-center mt-4">No messages yet.</p>
+                  )}
+                  {messages.map((m) => (
+                    <div key={m.id} className="flex gap-3">
+                      <div className="w-10 h-10 shrink-0 rounded-full bg-blue-900 text-white flex items-center justify-center text-lg">
+                        {m.username[0]?.toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-medium text-gray-900 truncate">{m.username}</p>
+                        <p className="text-gray-700 break-words whitespace-pre-wrap">{m.text}</p>
+                      </div>
+                    </div>
+                  ))}
+                  <div ref={messagesEndRef} />
+                </div>
+
+                <form onSubmit={handleSendMessage} className="mt-4 flex gap-2">
+                  <input
+                    type="text"
+                    value={messageText}
+                    onChange={(e) => setMessageText(e.target.value)}
+                    placeholder="Type a message"
+                    maxLength={500}
+                    className="flex-1 min-w-0 rounded-lg border border-gray-300 bg-white p-3 text-gray-900 outline-none focus:border-blue-600"
+                  />
+                  <button type="submit" title="Send" className="text-2xl px-3 bg-blue-900 text-white rounded-lg hover:cursor-pointer hover:bg-blue-950">
+                    <IoMdSend />
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {isParticipantsOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+              onMouseDown={(e) => { if (e.target === e.currentTarget) setIsParticipantsOpen(false); }}
+            >
+              <div role="dialog" aria-modal="true" className="w-full max-w-md max-h-[80dvh] flex flex-col rounded-xl bg-white p-4 sm:p-6 shadow-xl">
+                <div className="mb-4 flex items-start justify-between">
+                  <div>
+                    <h2 className="text-xl font-semibold text-gray-900">Participants</h2>
+                    <p className="text-sm text-gray-500">{participants.length} Participants</p>
+                  </div>
+                  <button type="button" onClick={() => setIsParticipantsOpen(false)} aria-label="Close participants"
+                    className="rounded px-3 py-1 text-2xl text-gray-600 hover:bg-gray-100">&times;</button>
+                </div>
+
+                <ul className="flex-1 min-h-0 overflow-y-auto">
+                  {participants.map((p) => (
+                    <li key={p.id} className="flex items-center gap-3 py-3 border-b border-gray-200 last:border-b-0">
+                      <div className="w-10 h-10 shrink-0 rounded-full bg-blue-900 text-white flex items-center justify-center text-lg">
+                        {p.initial?.toUpperCase()}
+                      </div>
+                      <span className="text-gray-900 truncate">{p.name}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             </div>
           )}
