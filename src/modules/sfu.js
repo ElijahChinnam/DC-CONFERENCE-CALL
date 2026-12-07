@@ -103,6 +103,10 @@ export async function sendMessage(text) {
   await emitAck("sendMessage", { text });
 }
 
+export async function sendReaction(emojiId) {
+  await emitAck("sendReaction", { emojiId });
+}
+
 async function createWebRtcTransport(direction) {
   const response = await emitAck("createWebRtcTransport", { direction });
   const params = getPayload(response);
@@ -519,6 +523,10 @@ function registerSocketListeners() {
   socket.on("newMessage", (data) => {
     callbacks.onMessage?.(data);
   });
+
+  socket.on("newReaction", (data) => {
+    callbacks.onReaction?.(data);
+  });
 }
 
 export async function joinConference({
@@ -535,6 +543,7 @@ export async function joinConference({
   onServerStateUpdated,
   onConnectionLost,
   onMessage,
+  onReaction,
 }) {
   if (joining) {
     throw new Error("Already joining the conference.");
@@ -556,6 +565,7 @@ export async function joinConference({
     onServerStateUpdated,
     onConnectionLost,
     onMessage,
+    onReaction,
   };
 
   try {

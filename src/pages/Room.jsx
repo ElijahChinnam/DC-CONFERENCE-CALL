@@ -24,17 +24,32 @@ import {
   stopScreenShare,
   changeScreenShare,
   sendMessage,
+  sendReaction,
 } from "../modules/sfu";
 import HostContext from '../contexts/HostContext';
 import { BsFullscreen, BsFullscreenExit } from "react-icons/bs";
 import { FaUsers } from "react-icons/fa";
 import { LuMessageSquareText } from "react-icons/lu";
 import { IoMdSend } from "react-icons/io";
+import { FaSmile } from "react-icons/fa";
+import { Emoji } from "animated-fluent-emojis/react";
+import "animated-fluent-emojis/style.css";
 
 // Presentation layout settings (change these to tune the layout)
 const PRESENTATION_SIZE = "65%";   // share of screen taken by the presentation tile
 const MAX_TILES_LANDSCAPE = 8;     // 4 rows x 2 columns beside the presentation
 const MAX_TILES_PORTRAIT = 4;      // 2 rows x 2 columns under the presentation
+
+const REACTIONS = [
+  { id: "sparklingheart", char: "❤️" },
+  { id: "yes", char: "👍" },
+  { id: "1f389_partypopper", char: "🎉" },
+  { id: "clappinghands", char: "👏" },
+  { id: "handshake", char: "🤝" },
+  { id: "cwl", char: "😂" },
+  { id: "praying", char: "🙏" },
+  { id: "surprised", char: "😲" },
+];
 
 function Room() {
 
@@ -113,6 +128,26 @@ function Room() {
     if (!text) return;
     sendMessage(text).catch(console.error);
     setMessageText("");
+  };
+
+  const [isReactionMenuOpen, setIsReactionMenuOpen] = useState(false);
+  const [floatingReactions, setFloatingReactions] = useState([]);
+  const reactionMenuRef = useRef(null);
+
+  // Close the menu when clicking outside it.
+  useEffect(() => {
+    const onMouseDown = (event) => {
+      if (reactionMenuRef.current && !reactionMenuRef.current.contains(event.target)) {
+        setIsReactionMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, []);
+
+  const handleReaction = (emojiId) => {
+    // setIsReactionMenuOpen(false);
+    sendReaction(emojiId).catch(console.error);
   };
 
   useEffect(() => () => clearTimeout(retryTimerRef.current), []);
@@ -509,6 +544,19 @@ function Room() {
               previous.some((m) => m.id === message.id) ? previous : [...previous, message]
             );
           },
+
+          onReaction: (reaction) => {
+            if (!mounted) return;
+
+            // Random horizontal position (10% to 90% of the screen width).
+            const item = { ...reaction, left: 10 + Math.random() * 80 };
+            setFloatingReactions((previous) => [...previous, item]);
+
+            // Remove it after the animation ends.
+            setTimeout(() => {
+              setFloatingReactions((previous) => previous.filter((r) => r.id !== item.id));
+            }, 4000);
+          },
         });
 
         if (mounted) {
@@ -712,6 +760,20 @@ function Room() {
           Connection lost. Reconnecting...
         </div>
       )}
+      <div className="fixed inset-0 pointer-events-none overflow-hidden z-40">
+        {floatingReactions.map((reaction) => (
+          <div
+            key={reaction.id}
+            className="reaction-float absolute bottom-0 flex flex-col items-center -translate-x-1/2"
+            style={{ left: `${reaction.left}%` }}
+          >
+            <Emoji id={reaction.emojiId} size={56} playing={true} />
+            <span className="mt-1 px-2 py-0.5 text-xs sm:text-sm text-white bg-black/50 rounded-full max-w-32 truncate">
+              {reaction.username}
+            </span>
+          </div>
+        ))}
+      </div>
       {/* <div className='flex-1 min-h-0 min-w-0 relative p-2 md:px-30 bg-blue-950'>
         <div className="w-full h-full relative min-h-0 min-w-0 overflow-hidden grid gap-2"
           style={{
@@ -823,6 +885,31 @@ function Room() {
         <div className='flex justify-center gap-2 sm:gap-5 bg-gray-300 p-3 rounded'>
           <button title="Microphone" disabled={!isHost && !serverState?.canTurnOnAudio} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleMicToggle}>{!isMicOn ? <IoMdMicOff /> : <IoMdMic />}</button>
           <button title="Camera" disabled={!isHost && !serverState?.canTurnOnCamera} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed' onClick={handleCameraToggle}>{!isCameraOn ? <BsCameraVideoOffFill /> : <BsCameraVideoFill />}</button>
+          <div ref={reactionMenuRef} className="relative">
+            <button
+              type="button"
+              title="Reactions"
+              onClick={() => setIsReactionMenuOpen((open) => !open)}
+              className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950'
+            >
+              <FaSmile />
+            </button>
+
+            {isReactionMenuOpen && (
+              <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 flex gap-1 bg-white rounded-lg shadow-lg border border-gray-200 p-2 z-50">
+                {REACTIONS.map((reaction) => (
+                  <button
+                    key={reaction.id}
+                    type="button"
+                    onClick={() => handleReaction(reaction.id)}
+                    className="text-2xl sm:text-3xl p-1 rounded hover:bg-gray-100 hover:cursor-pointer"
+                  >
+                    {reaction.char}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           {/* <button title="Presentation" disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))} className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`} onClick={handlePresentToggle}><LuScreenShare /></button> */}
           <div ref={shareMenuRef} className="relative">
             <button
