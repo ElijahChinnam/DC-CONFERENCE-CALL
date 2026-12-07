@@ -5,7 +5,7 @@ import HostContext from "../contexts/HostContext";
 import { IoMdMicOff } from "react-icons/io";
 import { isMobile } from "react-device-detect";
 
-function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCameraOn = false, isScreen = false }) {
+function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCameraOn = false, isScreen = false, speakerOff = false }) {
   const videoRef = useRef(null);
   const [orientation, setOrientation] = useState(null);
   const { isHost, setIsHost } = useContext(HostContext);
@@ -138,7 +138,7 @@ function VideoCard({ username, stream, isLocal = false, isMicOn = false, isCamer
           ref={videoRef}
           autoPlay
           playsInline
-          muted={isLocal}
+          muted={isLocal || speakerOff}
           // className={`absolute inset-0 w-full h-full block ${orientation === "vertical" ? "object-contain" : "object-cover"} object-contain object-center`}
           className={`absolute inset-0 w-full h-full block object-center ${isScreen || orientation === "vertical" ? "object-contain" : "object-cover"}`}
           style={{

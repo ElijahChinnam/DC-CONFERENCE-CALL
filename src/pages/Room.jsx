@@ -34,6 +34,9 @@ import { IoMdSend } from "react-icons/io";
 import { FaSmile } from "react-icons/fa";
 import { Emoji } from "animated-fluent-emojis/react";
 import "animated-fluent-emojis/style.css";
+import { IoIosMore } from "react-icons/io";
+import { HiMiniSpeakerWave, HiMiniSpeakerXMark } from "react-icons/hi2";
+import { isMobile } from "react-device-detect";
 
 // Presentation layout settings (change these to tune the layout)
 const PRESENTATION_SIZE = "65%";   // share of screen taken by the presentation tile
@@ -150,6 +153,35 @@ function Room() {
     sendReaction(emojiId).catch(console.error);
   };
 
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState(true);
+  const moreMenuRef = useRef(null);
+
+  const [isPortrait, setIsPortrait] = useState(
+    () => window.matchMedia("(orientation: portrait)").matches
+  );
+
+  useEffect(() => {
+    const query = window.matchMedia("(orientation: portrait)");
+    const onChange = (event) => setIsPortrait(event.matches);
+
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+
+  const compactControls = isPortrait; // phones: short bar + "More" menu
+  const btn = "text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950";
+
+  useEffect(() => {
+    const onMouseDown = (event) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target)) {
+        setIsMoreOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, []);
+
   useEffect(() => () => clearTimeout(retryTimerRef.current), []);
 
   useEffect(() => {
@@ -183,19 +215,7 @@ function Room() {
     } else {
       presentationRef.current?.requestFullscreen().catch(console.error);
     }
-  };
-
-  const [isPortrait, setIsPortrait] = useState(
-    () => window.matchMedia("(orientation: portrait)").matches
-  );
-
-  useEffect(() => {
-    const query = window.matchMedia("(orientation: portrait)");
-    const onChange = (event) => setIsPortrait(event.matches);
-
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
-  }, []);
+  };  
 
   // const index = Math.min(remoteTracks.length, gridCols.length - 1);
   // const index = Math.min(remoteTracks.length + (isSharing ? 1 : 0), gridCols.length - 1);
@@ -242,6 +262,7 @@ function Room() {
         stream={participant.stream}
         isMicOn={participant.isMicOn}
         isCameraOn={participant.isCameraOn}
+        speakerOff={!isSpeakerOn}
       />
     ));
 
@@ -852,6 +873,7 @@ function Room() {
               isMicOn={true}
               isCameraOn={true}
               isScreen={true}
+              speakerOff={!isSpeakerOn}
             />
 
             <button
@@ -910,43 +932,75 @@ function Room() {
               </div>
             )}
           </div>
-          {/* <button title="Presentation" disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))} className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`} onClick={handlePresentToggle}><LuScreenShare /></button> */}
-          <div ref={shareMenuRef} className="relative">
-            <button
-              title="Presentation"
-              disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))}
-              className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`}
-              onClick={isSharing ? () => setIsShareMenuOpen((open) => !open) : handlePresentToggle}
-            >
-              <LuScreenShare />
-            </button>
 
-            {isSharing && isShareMenuOpen && (
-              <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50 overflow-hidden">
+
+
+          {!compactControls && (
+            <>
+              {/* <button title="Presentation" disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))} className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`} onClick={handlePresentToggle}><LuScreenShare /></button> */}
+              
+              {!isMobile && (<div ref={shareMenuRef} className="relative">
                 <button
-                  type="button"
-                  onClick={handleShareSomethingElse}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-800 hover:bg-gray-100 hover:cursor-pointer"
+                  title="Presentation"
+                  disabled={!isSharing && (serverState?.isPresenting || (!isHost && !serverState?.canPresent))}
+                  className={`text-2xl p-2 ${isSharing ? "bg-red-500" : "bg-blue-900"} text-white rounded hover:cursor-pointer hover:bg-blue-950 disabled:cursor-not-allowed`}
+                  onClick={isSharing ? () => setIsShareMenuOpen((open) => !open) : handlePresentToggle}
                 >
-                  Share Something Else
+                  <LuScreenShare />
                 </button>
-                <button
-                  type="button"
-                  onClick={handleEndPresentation}
-                  className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-gray-100 hover:cursor-pointer"
-                >
-                  End Presentation
-                </button>
-              </div>
-            )}
-          </div>
-          <button type="button" title="Messages" onClick={() => setIsMessagesOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950'><LuMessageSquareText /></button>
-          <button type="button" title="Participants" onClick={() => setIsParticipantsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950'><FaUsers /></button>
+
+                {isSharing && isShareMenuOpen && (
+                  <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={handleShareSomethingElse}
+                      className="w-full px-4 py-2 text-left text-sm text-gray-800 hover:bg-gray-100 hover:cursor-pointer"
+                    >
+                      Share Something Else
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleEndPresentation}
+                      className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-gray-100 hover:cursor-pointer"
+                    >
+                      End Presentation
+                    </button>
+                  </div>
+                )}
+              </div>)}
+
+              <button type="button" title="Messages" onClick={() => setIsMessagesOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950'><LuMessageSquareText /></button>
+              <button type="button" title="Participants" onClick={() => setIsParticipantsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950'><FaUsers /></button>
+            </>
+          )}
+
           <button type="button" title="Settings" onClick={() => setIsSettingsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><IoMdSettings /></button>
-          {
+
+          {!compactControls && isHost && (
             isHost && <button type="button" title="Host Controls" onClick={() => setIsHostControlsOpen(true)} className='text-2xl p-2 bg-blue-900 text-white rounded hover:cursor-pointer hover:bg-blue-950' ><FaUserCog /></button>
-          }
+          )}
+
+          {compactControls && (
+            <div ref={moreMenuRef} className="relative">
+              <button type="button" title="More" onClick={() => setIsMoreOpen((open) => !open)} className={btn}><IoIosMore /></button>
+
+              {isMoreOpen && (
+                <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 flex gap-2 bg-gray-300 p-2 rounded-lg shadow-lg z-50">
+                  <button type="button" title="Messages" onClick={() => { setIsMoreOpen(false); setIsMessagesOpen(true); }} className={btn}><LuMessageSquareText /></button>
+                  <button type="button" title="Participants" onClick={() => { setIsMoreOpen(false); setIsParticipantsOpen(true); }} className={btn}><FaUsers /></button>
+                  <button type="button" title={isSpeakerOn ? "Mute speaker" : "Unmute speaker"} onClick={() => setIsSpeakerOn((on) => !on)} className={btn}>
+                    {isSpeakerOn ? <HiMiniSpeakerWave /> : <HiMiniSpeakerXMark />}
+                  </button>
+                  {isHost && (
+                    <button type="button" title="Host Controls" onClick={() => { setIsMoreOpen(false); setIsHostControlsOpen(true); }} className={btn}><FaUserCog /></button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <button title="End Call" className='text-2xl p-2 bg-red-500 text-white rounded hover:cursor-pointer hover:bg-red-900' onClick={handleCallEnd}><MdCallEnd /></button>
+
           {isSettingsOpen && (
             <div
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
